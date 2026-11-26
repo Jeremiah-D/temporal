@@ -74,7 +74,8 @@ executions, and `registry.Delete(key)` to detach it from the registry.
 A `RuleSet` keeps the failpoints of a registry in line with a list of `Rule`s, for example ones
 loaded from a configuration file. Rules name errors registered with `RegisterError` and keys
 declared with `NewKey` or with a reserved prefix. `Apply` creates, reconfigures and removes the
-failpoints that the set created without overwriting failpoints registered by other code.
+failpoints that the set created without overwriting failpoints registered by other code. The set's
+failpoints report `Info.Managed`, and the `failpointgrpc` service refuses to change them.
 
 ## Fallback
 
@@ -86,3 +87,6 @@ nothing is registered and no fallback is active, `registry.MayFire()` is false a
 one atomic load.
 
 [`buggify`](buggify) is a fallback that implements FoundationDB-style BUGGIFY.
+
+To configure failpoints in another process, serve the registry over gRPC with
+[`failpointgrpc`](failpointgrpc). Nothing else in testx imports it.
