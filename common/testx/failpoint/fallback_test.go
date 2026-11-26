@@ -110,8 +110,73 @@ func (s *fallbackSuite) TestFallbackExecute() {
 
 	s.Run("does nothing without a registry", func(s *fallbackSuite) {
 		s.False(failpoint.MayFire((*failpoint.Registry)(nil)))
-		s.NoError(failpoint.CheckError((*failpoint.Registry)(nil), key1))
+		s.Equal(failpoint.Result[error]{}, failpoint.ExecuteInOrder((*failpoint.Registry)(nil), failpoint.ExecuteOptions{FallbackKey: key1}, key1))
 	})
+}
+
+func (s *fallbackSuite) TestExecuteInOrderFallback() {
+	errSecond := errors.New("second")
+	fired := func(err error) failpoint.Result[error] {
+		return failpoint.Result[error]{Value: err, Set: true, Fired: true}
+	}
+
+	s.Run("a failpoint that did not fire lets the next key run but keeps the fallback away", func(s *fallbackSuite) {
+		registry, fallback := newFallbackRegistry(s)
+		disabled := failpoint.NewFailpoint(key2)
+		registry.Set(disabled)
+		next := failpoint.NewFailpoint(key3)
+		next.Return(errSecond)
+		registry.Set(next)
+
+		s.Equal(fired(errSecond), failpoint.ExecuteInOrder(registry, failpoint.ExecuteOptions{FallbackKey: key1}, key2, key3))
+
+		next.Disable()
+		s.Equal(failpoint.Result[error]{}, failpoint.ExecuteInOrder(registry, failpoint.ExecuteOptions{FallbackKey: key1}, key2, key3))
+		s.Empty(fallback.asked())
+	})
+
+	s.Run("the fallback decides for its own key if nothing is registered", func(s *fallbackSuite) {
+		registry, fallback := newFallbackRegistry(s)
+
+		s.Equal(fired(errFallback), failpoint.ExecuteInOrder(registry, failpoint.ExecuteOptions{FallbackKey: key1.ForScope("ns")}, key2, key3))
+		s.Equal([]failpoint.Key[error]{key1.ForScope("ns")}, fallback.asked())
+
+		// A failpoint of another key doesn't keep it away.
+		registry.Set(failpoint.NewFailpoint(key4))
+		s.Equal(fired(errFallback), failpoint.ExecuteInOrder(registry, failpoint.ExecuteOptions{FallbackKey: key1}, key2))
+	})
+
+	s.Run("a fallback key without a name skips the fallback", func(s *fallbackSuite) {
+		registry, fallback := newFallbackRegistry(s)
+
+		s.Equal(failpoint.Result[error]{}, failpoint.ExecuteInOrder(registry, failpoint.ExecuteOptions{}, key1))
+		s.Empty(fallback.asked())
+	})
+
+	s.Run("decides from one snapshot", func(s *fallbackSuite) {
+		registry := failpoint.NewRegistry()
+		late := failpoint.NewFailpoint(key2)
+		late.Return(errSecond)
+		fallback := &registeringFallback{registry: registry, register: late}
+		registry.SetFallbackIfAbsent(fallback)
+		registry.SetFallbackActive(fallback, true)
+
+		// The failpoint that is registered while the fallback decides doesn't veto that decision,
+		// and runs from the next execution on.
+		s.Equal(fired(errFallback), failpoint.ExecuteInOrder(registry, failpoint.ExecuteOptions{FallbackKey: key1}, key2))
+		s.Equal(fired(errSecond), failpoint.ExecuteInOrder(registry, failpoint.ExecuteOptions{FallbackKey: key1}, key2))
+	})
+}
+
+// registeringFallback registers a failpoint while it decides.
+type registeringFallback struct {
+	registry *failpoint.Registry
+	register *failpoint.Failpoint[error]
+}
+
+func (f *registeringFallback) Error(failpoint.Key[error]) error {
+	f.registry.Set(f.register)
+	return errFallback
 }
 
 func (s *fallbackSuite) TestExecuteSwitchRegistered() {

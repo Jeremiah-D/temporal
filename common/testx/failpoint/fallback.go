@@ -38,6 +38,6 @@ func ExecuteSwitchRegistered[T any](registry *Registry, key Key[T]) (fired, regi
 	if !ok {
 		return false, true
 	}
-	_, set := typed.Execute()
+	_, set, _ := typed.execute(nil)
 	return set, true
 }
