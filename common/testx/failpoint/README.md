@@ -65,3 +65,5 @@ the key or its unscoped key. `registry.SetFallbackIfAbsent(f)` installs it and
 `f.Error(key)`. A registered failpoint always takes precedence, even after `Disable`. While
 nothing is registered and no fallback is active, `registry.MayFire()` is false and executions cost
 one atomic load.
+
+[`buggify`](buggify) is a fallback that implements FoundationDB-style BUGGIFY.
