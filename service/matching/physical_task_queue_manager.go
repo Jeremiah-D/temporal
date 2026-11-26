@@ -33,6 +33,8 @@ import (
 	"go.temporal.io/server/common/util"
 	"go.temporal.io/server/common/worker_versioning"
 	"go.temporal.io/server/service/matching/counter"
+	"go.temporal.io/testx/failpoint"
+	"go.temporal.io/testx/failpoint/buggify"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -634,12 +636,26 @@ func (c *physicalTaskQueueManagerImpl) TrySyncMatch(ctx context.Context, task *i
 		// request sent by history service
 		c.liveness.markAlive()
 		c.incTaskTracker(c.tasksAdded, priorityKey(task.getPriority().GetPriorityKey()), 1)
-		if disable, _ := testhooks.Get(c.partitionMgr.engine.testHooks, testhooks.MatchingDisableSyncMatch, c.partitionMgr.ns.ID()); disable {
+		// The source is nil unless failpoints are enabled; without it the namespace isn't read.
+		if source := c.partitionMgr.engine.failpointSource; source != nil && skipSyncMatch(source, c.partitionMgr.ns.ID(), c.partitionMgr.ns.Name()) {
+			// The task is persisted and dispatched from the backlog, as if no poller was waiting.
 			return syncMatchNoPoller, nil
 		}
 	}
 
 	return c.matcher.Offer(ctx, task)
+}
+
+// skipSyncMatch reports whether BUGGIFY, or a failpoint of a test, makes matching skip the sync
+// match of a task that history added. A failpoint matches the namespace by its ID, as at the other
+// failpoints; BUGGIFY decides in the scope of the namespace name, so a namespace that is recreated
+// with the same name and the same seed gets the same decisions.
+func skipSyncMatch(source *failpoint.Registry, nsID namespace.ID, nsName namespace.Name) bool {
+	// The source is nil unless failpoints are enabled; without it no key is built.
+	if source == nil {
+		return false
+	}
+	return buggify.FiresWithScope(source, SkipSyncMatchKey.ForScope(nsID.String()), nsName.String())
 }
 
 func (c *physicalTaskQueueManagerImpl) ensureRegisteredInDeploymentVersion(
