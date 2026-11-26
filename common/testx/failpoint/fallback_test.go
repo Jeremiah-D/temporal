@@ -70,10 +70,12 @@ func (s *fallbackSuite) TestRegistryFallback() {
 	s.False(registry.MayFire())
 	s.NoError(failpoint.CheckError(src, key1))
 
-	// SetFallbackIfAbsent keeps an installed fallback, and only the installed fallback can be
-	// turned on.
+	// SetFallbackIfAbsent keeps an installed fallback, also inside Atomically, and only the
+	// installed fallback can be turned on.
 	other := &fakeFallback{}
-	s.Same(fallback, registry.SetFallbackIfAbsent(other))
+	registry.Atomically(func() {
+		s.Same(fallback, registry.SetFallbackIfAbsent(other))
+	})
 	s.False(registry.SetFallbackActive(other, true))
 	s.False(registry.SetFallbackActive(nil, true))
 	s.False(registry.MayFire())

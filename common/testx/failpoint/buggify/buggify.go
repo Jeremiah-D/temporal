@@ -29,8 +29,9 @@ type Buggify struct {
 }
 
 // Install returns the BUGGIFY of registry, and installs it as the registry's fallback first if
-// the registry has none. It is disabled until Set enables it. It returns an error if the registry
-// has another fallback, rather than replace it.
+// the registry has none. It is disabled until Set enables it. It can be called inside
+// Registry.Atomically. It returns an error if the registry has another fallback, rather than
+// replace it.
 func Install(registry *failpoint.Registry) (*Buggify, error) {
 	installed := registry.SetFallbackIfAbsent(&Buggify{registry: registry})
 	b, ok := installed.(*Buggify)

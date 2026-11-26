@@ -432,14 +432,16 @@ func TestBuggify_ErrorMessageIsValidUTF8(t *testing.T) {
 func TestInstall(t *testing.T) {
 	t.Parallel()
 
-	t.Run("returns the installed BUGGIFY", func(t *testing.T) {
+	t.Run("returns the installed BUGGIFY, also inside Atomically", func(t *testing.T) {
 		t.Parallel()
 		registry := failpoint.NewRegistry()
 		b := install(t, registry)
 		require.Same(t, b, registry.Fallback())
 		require.False(t, registry.MayFire())
-		require.Same(t, b, install(t, registry))
-		require.NoError(t, install(t, registry).Set(alwaysConfig()))
+		registry.Atomically(func() {
+			require.Same(t, b, install(t, registry))
+			require.NoError(t, install(t, registry).Set(alwaysConfig()))
+		})
 		require.True(t, registry.MayFire())
 	})
 

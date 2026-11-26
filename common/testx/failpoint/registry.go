@@ -34,6 +34,9 @@ func unwrapEntry(fp entry) entry {
 // Registry manages failpoint instances.
 // It provides thread-safe operations to register and query failpoints.
 type Registry struct {
+	// configMu serializes Atomically calls. It is separate from mu, so configuring a failpoint
+	// that is busy, such as one that pauses, doesn't block the lookups of executions.
+	configMu   sync.Mutex
 	mu         sync.Mutex
 	failpoints map[keyID]entry
 	// count is the number of failpoints. It is updated under mu, and read without it by Get and
@@ -112,7 +115,8 @@ func (r *Registry) Fallback() Fallback {
 
 // SetFallbackIfAbsent installs f as the fallback of the registry if it has none, and returns the
 // installed fallback, f or the one that was already installed. A fallback starts inactive, see
-// SetFallbackActive. A fallback must be comparable, such as a pointer.
+// SetFallbackActive. A fallback must be comparable, such as a pointer. SetFallbackIfAbsent doesn't
+// take the lock of Atomically, so it can be called inside Atomically.
 func (r *Registry) SetFallbackIfAbsent(f Fallback) Fallback {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -193,6 +197,50 @@ func (r *Registry) Swap(fp entry) entry {
 	r.failpoints[fp.id()] = fp
 	r.setCountLocked()
 	return prev
+}
+
+// GetOrSet returns the failpoint registered for the key of fp, registering fp first if there is
+// none. Callers that share a registry use it to create a failpoint without racing each other. It
+// panics if fp is nil or its key has an empty name.
+func (r *Registry) GetOrSet(fp entry) entry {
+	fp = unwrapEntry(fp)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if existing, ok := r.failpoints[fp.id()]; ok {
+		return existing
+	}
+	r.failpoints[fp.id()] = fp
+	r.setCountLocked()
+	return fp
+}
+
+// CompareAndDelete removes fp from the registry if it is registered for its key, and reports
+// whether it did. It only detaches fp: it doesn't disable it, so call fp.Disable to release the
+// executions it holds.
+func (r *Registry) CompareAndDelete(fp entry) bool {
+	if fp != nil {
+		fp = fp.unwrap()
+	}
+	if fp == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if existing, ok := r.failpoints[fp.id()]; !ok || existing != fp {
+		return false
+	}
+	delete(r.failpoints, fp.id())
+	r.setCountLocked()
+	return true
+}
+
+// Atomically runs fn while no other Atomically call of the registry runs. Code that configures
+// or removes failpoints with several calls, such as a lookup followed by a change, runs them
+// in Atomically, so they are atomic with respect to each other. It does not block executions.
+func (r *Registry) Atomically(fn func()) {
+	r.configMu.Lock()
+	defer r.configMu.Unlock()
+	fn()
 }
 
 // Delete removes a failpoint from the registry. It only detaches the failpoint: it doesn't disable
